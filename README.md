@@ -1,13 +1,14 @@
 <div align="center">
 
-<img src="docs/banner.svg" alt="Customer Retention & Analytics Platform: from raw POS sheets to retention, CAC and LTV intelligence" width="100%"/>
+<img src="docs/banner.svg" alt="Customer Retention & Analytics Platform: from raw Odoo POS data to retention, CAC and LTV intelligence" width="100%"/>
 
 <br/>
 
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![pandas](https://img.shields.io/badge/pandas-3.0-150458?style=for-the-badge&logo=pandas&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-3.1-000000?style=for-the-badge&logo=flask&logoColor=white)
-![Google Sheets](https://img.shields.io/badge/Google_Sheets-API_Source-34A853?style=for-the-badge&logo=googlesheets&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Odoo_ERP-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
+![Odoo](https://img.shields.io/badge/Odoo-POS_Source-714B67?style=for-the-badge&logo=odoo&logoColor=white)
 ![Chart.js](https://img.shields.io/badge/Chart.js-Dashboards-FF6384?style=for-the-badge&logo=chartdotjs&logoColor=white)
 ![Vercel](https://img.shields.io/badge/Vercel-Deploy-000000?style=for-the-badge&logo=vercel&logoColor=white)
 
@@ -21,13 +22,13 @@
 
 ## 🧭 Overview
 
-A multi-branch retailer sells through **21 outlets in 9 regions**: Nairobi, the Coast, Western & Nyanza, the Rift Valley, Central Kenya, the diaspora (Tanzania and Uganda) and an online store. Every sale is logged in a shared Google Sheet, but thousands of rows of transactions don't answer the questions management asks:
+A multi-branch retailer sells through **22 outlets in 9 regions**: Nairobi, the Coast, Western & Nyanza, the Rift Valley, Central Kenya, the diaspora (Tanzania and Uganda) and an online store. Every sale is rung up on **Odoo POS**: over 400,000 receipt lines since 2025, each with the product, the customer, their phone and the amount paid. But raw ERP tables don't answer the questions management asks:
 
 > *Are customers coming back? Is a new branch winning new customers or just taking them from our other shops? What does a customer cost to acquire, and is that rising? Who has gone quiet and needs a win-back call? What should we bundle?*
 
-This platform answers them. It pulls the raw point-of-sale data, cleans and models it, computes a full suite of retention and unit-economics KPIs, and serves them through a live interactive dashboard with one-click Excel exports that marketing teams act on.
+This platform answers them. It reads the ERP's PostgreSQL database directly (read-only), cleans and models the data, computes a full suite of retention and unit-economics KPIs, and serves them through a live interactive dashboard with one-click Excel exports that marketing teams act on.
 
-<p align="center"><img src="docs/stats.svg" alt="21 outlets across 9 regions, 6 time granularities, 13 API endpoints, 16 dashboard charts, two-tier caching" width="100%"/></p>
+<p align="center"><img src="docs/stats.svg" alt="22 outlets across 9 regions, 6 time granularities, 13 API endpoints, 16 dashboard charts, two-tier caching" width="100%"/></p>
 
 > [!NOTE]
 > This is a **portfolio showcase**. The source code and all customer data are private to the business. This repository documents the design, the engineering and the problems solved. **A code walkthrough or live demo is available on request** at [lloydmwiti258@gmail.com](mailto:lloydmwiti258@gmail.com).
@@ -38,16 +39,17 @@ This platform answers them. It pulls the raw point-of-sale data, cleans and mode
 
 ```mermaid
 flowchart LR
-    subgraph SRC["🗂️ Source"]
-        GS[("Google Sheets<br/>POS transactions")]
-        UP["CSV upload<br/>schema-validated"]
+    subgraph SRC["🗄️ Source"]
+        ODOO[("Odoo ERP<br/>PostgreSQL read replica<br/>POS orders and lines")]
+        CRM["CRM call list<br/>customer gender"]
+        MKT["Marketing spend<br/>Odoo + legacy sheet"]
     end
 
     subgraph ENG["⚙️ Data Engineering Layer"]
-        EXT["Extract<br/>service account or CSV export<br/>retry with backoff"]
-        CLN["Clean and conform<br/>schema drift, price parsing,<br/>shop to region dimension"]
-        FEAT["Feature engineering<br/>customer ID, first visit,<br/>visit-day grain"]
-        CACHE["Two-tier cache<br/>raw data + computed KPIs"]
+        EXT["Extract<br/>read-only SQL, month chunks,<br/>retries, incremental refresh"]
+        CLN["Clean and conform<br/>KES conversion, UTC to EAT,<br/>refund netting, till mapping"]
+        FEAT["Resolve and enrich<br/>phone identity, gender,<br/>first visit, spend allocation"]
+        CACHE["Local snapshot<br/>+ two-tier cache"]
     end
 
     subgraph OUT["📊 Delivery"]
@@ -57,14 +59,16 @@ flowchart LR
         EXP["Excel target lists"]
     end
 
-    UP --> GS
-    GS --> EXT --> CLN --> FEAT --> CACHE --> KPI --> API --> UI
+    ODOO --> EXT
+    CRM --> FEAT
+    MKT --> FEAT
+    EXT --> CLN --> FEAT --> CACHE --> KPI --> API --> UI
     API --> EXP
 
     classDef src fill:#0b2530,stroke:#22d3ee,color:#e2e8f0
     classDef eng fill:#0d3b36,stroke:#34d399,color:#e2e8f0
     classDef out fill:#1a2e05,stroke:#a3e635,color:#f7fee7
-    class GS,UP src
+    class ODOO,CRM,MKT src
     class EXT,CLN,FEAT,CACHE eng
     class KPI,API,UI,EXP out
 ```
@@ -79,28 +83,33 @@ A complete data product, built end to end: ingestion, cleaning, modelling, metri
 <tr>
 <td width="50%" valign="top">
 
-### 1 · Resilient ingestion
-Two ingestion paths. The first uses **authenticated Google Sheets API** access through a service account, with credentials supplied as a file or as inline JSON for cloud deployment. The second is a **public CSV-export fallback**. Requests retry with exponential backoff on `429` and `5xx` responses and have hard timeouts. If the source goes down, the platform **keeps serving from its last good cache** instead of failing.
+### 1 · Ingestion from the ERP
+The data comes straight from **Odoo's PostgreSQL read replica** through a **read-only** session. The replica is remote and cancels long queries, so the extract runs in **monthly chunks** over one reused connection, with **automatic retries**. A **local snapshot** with **incremental refresh** re-fetches only the last few days, and a weekly full reload picks up edits to older records. If the database is unreachable, the dashboard keeps serving its last good data.
 
 </td>
 <td width="50%" valign="top">
 
 ### 2 · Cleaning and conforming
-The sheet is maintained by hand, so the pipeline expects drift. It renames `Location` to `Shop`, normalises shop names, uses regex to strip currency symbols and text from `Price` and `MARKETING EXPENSE`, coerces bad dates and numbers safely, and **filters out B2B and organisation records** so they don't distort consumer metrics.
+- **Currency:** Tanzania and Uganda sales are converted to **KES** using each order's stored exchange rate.
+- **Time:** UTC timestamps are shifted to **East Africa Time**.
+- **Refunds** are netted against the original sale line.
+- **Fees and discounts** are spread across the products on the same receipt.
+- **Tills:** POS tills map to shops; flash-sale tills fold into their parent shop, and staff and internal tills are excluded.
+- **Organisations** are filtered out so they don't distort consumer metrics.
 
 </td>
 </tr>
 <tr>
 <td valign="top">
 
-### 3 · Modelling and feature engineering
-A **shop → region dimension** rolls 21 outlets up into 9 business regions. **Phone-number entity resolution** gives every customer one ID across all branches. Each customer's **first visit date** is computed once at load time, which makes the new-vs-returning and CAC calculations fast everywhere else.
+### 3 · Modelling and enrichment
+A **shop → region dimension** rolls 22 outlets up into 9 business regions. **Phone-number entity resolution** normalises `07…`, `254…` and `+254…` numbers into one ID per customer across all branches. Placeholder numbers shared by many customers fall back to the ERP customer ID. Each customer's **first visit date** is computed once at load time, which makes the new-vs-returning and CAC calculations fast everywhere else.
 
 </td>
 <td valign="top">
 
 ### 4 · Serving and self-service
-A Flask **REST API** with shop, region, granularity and date-range filters returns proper `400`, `404` and `500` responses. Teams can download **Excel target lists** of new, repeat and lapsed customers, and **upload a CSV** that is validated against the schema and written back to the source sheet.
+A Flask **REST API** with shop, region, granularity and date-range filters returns proper `400`, `404` and `500` responses. Teams can download **Excel target lists** of new, repeat and lapsed customers, and refresh to the latest POS sales in one click.
 
 </td>
 </tr>
@@ -112,6 +121,8 @@ A Flask **REST API** with shop, region, granularity and date-range filters retur
 |:--|:--|
 | **Vectorised pre-grouping** | Replaced an **O(n × m)** per-customer dataframe scan with one-pass groupbys and O(1) lookups |
 | **Vectorised purchase-cycle maths** | `diff()` with customer-boundary masks instead of Python loops |
+| **Transfer-aware extraction** | Profiling showed the query ran in **0.6 s** on the server but took **37 s** over the wire. Lines are now fetched as narrow numeric columns, and customer and product details are fetched once and joined locally |
+| **Incremental refresh** | A refresh takes **about 20 s** instead of about 7 minutes, and a restart takes **about 1 s**, served from a local snapshot |
 | **Two-tier caching** | Raw-data cache plus a computed-response cache, each with a 30-minute TTL, and a manual refresh endpoint |
 | **Lazy loading** | The first page load carries company-wide KPIs only; shop-level detail is computed when a shop is opened |
 | **Parallel front-end fetches** | The branch origin analyses load concurrently with `Promise.all` |
@@ -142,11 +153,15 @@ A Flask **REST API** with shop, region, granularity and date-range filters retur
 | 🧾 **Inflated repeat rates** | A customer buying three items in one visit shows up as three transactions. I defined a **visit as a unique customer-day**, so repeat rates measure real return visits, not basket size. |
 | 🏪 **Is a new branch really growing the business?** | I built a reusable classifier that splits each branch's customers into **branch-only (new)** and **cross-shop (existing)** customers. It traces which shop each existing customer came from and how much revenue each source shop contributes. |
 | ➕ **Drill-downs that didn't add up** | Region figures computed independently didn't match the sum of their shops. I now **build region totals from shop-level figures**, so every drill-down reconciles exactly. |
-| 💱 **Currency-formatted prices** | Prices and marketing spend arrived as free text, with currency symbols, separators and notes mixed in. Regex cleaning plus safe numeric coercion turns them into reliable numbers. |
-| 🔤 **Schema and naming drift** | The column was renamed (`Location`/`Shop`) and shop names were spelled inconsistently. Both are normalised at load time so the region mapping never silently drops rows. |
+| 🐢 **A slow, remote read replica** | Long queries were cancelled and a full load took 10 minutes. Monthly chunks, retries, narrow numeric fetches and an **incremental snapshot** make routine refreshes take about 20 s. |
+| 🔁 **Refunds and fees hiding in the totals** | Refunds are separate negative lines; delivery fees and discounts are separate service lines. Refunds are **netted against the original sale** and fees and discounts are spread across the receipt's products, so revenue **reconciles with Odoo's order totals to within 0.002%**. |
+| 💱 **Three currencies, one timezone trap** | Tanzania and Uganda record TZS and UGX, converted with each order's stored rate. Odoo stores UTC, so without the shift to East Africa Time, evening sales land on the wrong day. |
+| ⚧ **Gender missing for 76% of customers** | Gender is filled from the customer record, then the CRM call list (matched by phone), then first-name inference. A name is only used with at least 20 examples and 90% agreement, which scored **99.3% accuracy** on a holdout test. Coverage rose from **24% to 86%**, and every customer's source is recorded. |
+| 📒 **Gaps in marketing spend** | Odoo had full marketing records only up to 2025. Odoo is used for every month it records in full, and the legacy sheet fills the gaps. Each month's spend is spread across that month's sales by revenue share, so the budget **reconciles exactly**. |
+| 📞 **Placeholder phone numbers** | Some numbers are shared by 80+ customers (e.g. a shop's own line). They are detected and replaced with the ERP customer ID, so they don't merge strangers into one "loyal" customer. |
 | 🏢 **B2B noise** | Organisation purchases distorted consumer metrics, so they're excluded at the ingestion layer. |
 | 🐢 **Slow branch analysis** | The first version scanned the whole dataset once per customer. Rewriting it as vectorised pre-grouping made it practical on the full dataset. |
-| 🌐 **Unreliable source API** | Sheets API timeouts and rate limits are handled with retries, backoff and a fallback to the last good cache, so the dashboard stays up. |
+| 🔄 **Migrating the source without breaking the KPIs** | The ERP loader produces the exact schema the dashboard was built on, so moving from a shared sheet to the database changed no KPI logic. The sheet remains available as a fallback. |
 | 🔐 **Credential hygiene** | All secrets moved to environment variables, helper scripts were refactored off hard-coded key paths, and version control excludes keys, `.env` and customer exports. |
 
 ---
@@ -175,8 +190,8 @@ Every KPI is checked against its business target band and shown with a ✓ / ✗
 
 | Layer | Tools |
 |:--|:--|
-| **Source** | Google Sheets (POS transaction log) |
-| **Ingestion** | Python, `gspread`, `google-auth`, `requests` with `urllib3` retry |
+| **Source** | Odoo ERP on PostgreSQL (read replica), CRM call list, marketing spend |
+| **Ingestion** | Python, `psycopg` 3 (read-only, retries), local snapshot with incremental refresh; `gspread` for the legacy sheet |
 | **Transformation** | pandas, NumPy, `itertools`, `collections` |
 | **Serving** | Flask, Jinja2, JSON REST APIs, Gunicorn |
 | **Visualisation** | Chart.js (bar, line, doughnut, pie, radar), responsive dashboard UI |
@@ -189,8 +204,10 @@ Every KPI is checked against its business target band and shown with a ✓ / ✗
 ## ✅ How I Validate Data
 
 - **Mock-data unit checks.** Small hand-built datasets with known answers test retention, CAC and LTV growth, marketing attribution, bundle mining and branch-origin classification before anything touches live data.
+- **Reconciliation against the ERP.** Dashboard revenue matches Odoo's net order totals to within **0.002%**, and allocated marketing spend matches the budget exactly, month by month.
 - **Reconciliation by construction.** Region totals are built from shop figures, and branch new/existing revenue adds back up to the branch total.
-- **Data profiling first.** Diagnostic scripts inspected worksheets, headers, shop spellings, price formats and dataset scale before any metric was built.
+- **Holdout testing of enrichment.** First-name gender inference was scored on customers whose gender was hidden: 99.3% accurate.
+- **Data profiling first.** Before building anything, I profiled the ERP: phone formats, gender coverage, currencies, refund lines, fee lines, till names, timestamp timezone and query plans.
 - **Endpoint checks.** API smoke tests confirm payload shape and status codes.
 
 ---
@@ -199,7 +216,9 @@ Every KPI is checked against its business target band and shown with a ✓ / ✗
 
 <p>
 <img src="https://img.shields.io/badge/ETL_Pipelines-0d3b36?style=flat-square" alt="ETL Pipelines"/>
-<img src="https://img.shields.io/badge/API_Data_Ingestion-0d3b36?style=flat-square" alt="API Data Ingestion"/>
+<img src="https://img.shields.io/badge/PostgreSQL_%2F_ERP_Extraction-0d3b36?style=flat-square" alt="PostgreSQL / ERP Extraction"/>
+<img src="https://img.shields.io/badge/Incremental_Loading-0d3b36?style=flat-square" alt="Incremental Loading"/>
+<img src="https://img.shields.io/badge/Data_Reconciliation-0d3b36?style=flat-square" alt="Data Reconciliation"/>
 <img src="https://img.shields.io/badge/Data_Cleaning-0d3b36?style=flat-square" alt="Data Cleaning"/>
 <img src="https://img.shields.io/badge/Dimensional_Modelling-0d3b36?style=flat-square" alt="Dimensional Modelling"/>
 <img src="https://img.shields.io/badge/Entity_Resolution-0d3b36?style=flat-square" alt="Entity Resolution"/>

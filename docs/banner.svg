@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-label="Customer Retention and Analytics Platform: from raw POS sheets to retention, CAC and LTV intelligence">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-label="Customer Retention and Analytics Platform: from raw Odoo POS data to retention, CAC and LTV intelligence">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#06141a"/>
@@ -61,7 +61,7 @@
     <text x="64" y="148" fill="#f8fafc" font-size="50" font-weight="800">Customer Retention &amp;</text>
     <text x="64" y="204" fill="url(#accent)" font-size="50" font-weight="800">Analytics Platform</text>
     <rect x="64" y="226" width="96" height="4" rx="2" fill="url(#accent)"/>
-    <text x="64" y="264" fill="#cbd5e1" font-size="19">From raw point-of-sale sheets to retention, CAC and LTV</text>
+    <text x="64" y="264" fill="#cbd5e1" font-size="19">From raw Odoo POS data to retention, CAC and LTV</text>
     <text x="64" y="290" fill="#cbd5e1" font-size="19">intelligence for a multi-branch retail business.</text>
     <text x="64" y="328" fill="#64748b" font-size="14" font-weight="600" letter-spacing="1">LLOYD MWITI MUGO · DATA ANALYST &amp; ENGINEER</text>
   </g>
